@@ -54,6 +54,9 @@ export interface EngineSettings {
 
   // ---- AI provider selection ----
   aiProvider: "auto" | "lovable" | "gemini" | "openrouter" | "groq" | "mistral"; // hard-pin choice; "auto" = fallback chain
+
+  // ---- Player Development ----
+  trainingDpThreshold: number; // DP threshold for a 0.1 point upgrade
 }
 
 export const DEFAULT_SETTINGS: EngineSettings = {
@@ -97,6 +100,7 @@ export const DEFAULT_SETTINGS: EngineSettings = {
 
   newsFrequency: 0.5,
   aiProvider: "auto",
+  trainingDpThreshold: 100,
 };
 
 // Live, mutable singleton every engine reads from.

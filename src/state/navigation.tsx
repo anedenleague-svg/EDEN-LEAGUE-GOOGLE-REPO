@@ -58,17 +58,20 @@ export function NavigationProvider({
   const [, force] = useState(0);
   const lastSuiteNameRef = useRef<string>(suites[0] || "");
 
+  const suitesKey = suites.join(",");
+
   // Reset to the first suite (index 0) of the new page when switching roles/pages
   useEffect(() => {
     setIndexState(0);
-  }, [suites]);
+  }, [suitesKey]);
 
   // Keep the active suite name updated in the ref
   useEffect(() => {
     if (suites[index]) {
       lastSuiteNameRef.current = suites[index];
     }
-  }, [index, suites]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, suitesKey]);
 
   const setIndex = useCallback(
     (i: number) => {

@@ -123,42 +123,37 @@ export function youthProspect(position: string): LeaguePlayer {
 }
 
 // Advance one offseason for a single player. Returns updated player (rating
-// recomputed) and veteran-fulfilment status. Never retires a player.
+// recomputed) and veteran-fulfilment status.
 export function ageOnePlayer(p: LeaguePlayer): AgingResult {
   const r1 = (n: number) => Math.round(n * 10) / 10;
   const age = (p.age ?? 25) + 1;
-  const next: LeaguePlayer = { ...p, age };
+  const next: LeaguePlayer = {
+    ...p,
+    age,
+    fatigue: 0,
+    sharpness: 50,
+  };
   let veteranFulfilled = false;
 
-  if (age <= 23) {
-    // Youth development — young players grow into their potential. Physical and
-    // technical attributes rise (steeper the younger they are), mental traits
-    // tick up a little with experience.
-    const phys = age <= 20 ? 0.35 : 0.2;
-    const tech = age <= 20 ? 0.4 : 0.25;
-    next.PAC = r1(Math.min(10.0, next.PAC + phys));
-    next.STA = r1(Math.min(10.0, next.STA + phys));
-    next.DRI = r1(Math.min(10.0, next.DRI + tech));
-    next.PAS = r1(Math.min(10.0, next.PAS + tech * 0.7));
-    next.FIN = r1(Math.min(10.0, next.FIN + tech * 0.6));
-    next.DEF = r1(Math.min(10.0, next.DEF + tech * 0.6));
-    next.TAC = r1(Math.min(10.0, next.TAC + tech * 0.6));
-    next.VIS = r1(Math.min(10.0, next.VIS + 0.15));
-    next.POS_attr = r1(Math.min(10.0, next.POS_attr + 0.15));
-  } else if (age >= 30) {
-    // Physical regression — exponential decline of PAC & STA.
-    const decay = 1 - Math.pow(1.12, age - 29) * 0.04; // steeper each year
-    const factor = Math.max(0.7, decay);
-    next.PAC = Math.max(1.0, r1(next.PAC * factor));
-    next.STA = Math.max(1.0, r1(next.STA * factor));
+  if (age >= 30) {
+    // A: Physical Attribute Decay (Ages 30+)
+    // Pace (PAC) and Stamina (STA) (and Work Rate WR) deteriorate exponentially:
+    // Decay Rate = 0.05 x (Current Age - 29)^2
+    const decayRate = 0.05 * Math.pow(age - 29, 2);
+    next.PAC = Math.max(1.0, r1(next.PAC - decayRate));
+    next.STA = Math.max(1.0, r1(next.STA - decayRate));
+    next.WR = Math.max(1.0, r1(next.WR - decayRate));
 
-    // Mental progression — VIS, POS_attr, COM rise with experience.
-    const gain = 0.3;
+    // B: Mental Attribute Compensation (Ages 30+)
+    // Vision (VIS), Composure (COM), Positioning (POS_attr), and Defending (DEF) increase automatically:
+    // Mental Growth = 0.08 x (Current Age - 29)
+    const mentalGrowth = 0.08 * (age - 29);
     const before = next.VIS + next.POS_attr + next.COM;
-    next.VIS = Math.min(10.0, r1(next.VIS + gain));
-    next.POS_attr = Math.min(10.0, r1(next.POS_attr + gain));
-    next.COM = Math.min(10.0, r1(next.COM + gain));
-    // Veteran fulfillment when mental attributes reach the ceiling.
+    next.VIS = Math.min(10.0, r1(next.VIS + mentalGrowth));
+    next.POS_attr = Math.min(10.0, r1(next.POS_attr + mentalGrowth));
+    next.COM = Math.min(10.0, r1(next.COM + mentalGrowth));
+    next.DEF = Math.min(10.0, r1(next.DEF + mentalGrowth));
+
     if (next.VIS >= 10 && next.POS_attr >= 10 && next.COM >= 10 && before < 30) {
       veteranFulfilled = true;
     }
@@ -166,6 +161,8 @@ export function ageOnePlayer(p: LeaguePlayer): AgingResult {
 
   next.rating = computeOverall(next);
 
-  // Retirement is manual only — always return retired:false.
-  return { player: next, retired: false, veteranFulfilled };
+  // Absolute Physical Limit Retirement
+  const retired = next.PAC < 2.0 || next.STA < 2.0;
+
+  return { player: next, retired, veteranFulfilled };
 }

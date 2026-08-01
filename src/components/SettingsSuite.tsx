@@ -601,6 +601,22 @@ function LeagueSettings({
 
         <AiModelCard s={s} setSettings={setSettings} />
 
+        <SettingsCard title="Player Development">
+          <NumberSetting
+            label="Upgrade DP Threshold"
+            value={s.trainingDpThreshold ?? 100}
+            step={5}
+            min={10}
+            max={5000}
+            onCommit={(v) => setSettings({ trainingDpThreshold: Math.round(v) })}
+          />
+          <p className="py-2 text-[11px] text-muted-foreground leading-normal">
+            Controls how many Development Points (DPs) a player must accumulate to trigger a 0.1
+            rating upgrade. Lower values accelerate player growth and training speed, while higher
+            values slow down development. Default is 100.
+          </p>
+        </SettingsCard>
+
         <SettingsCard title="League Structure (reference)">
           <Row label="Teams" value="24 · 9v9" />
           <Row label="Default formation" value={DEFAULT_FORMATION} />

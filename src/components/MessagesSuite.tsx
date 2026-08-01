@@ -316,6 +316,185 @@ export function MessagesSuite() {
     requestAnimationFrame(() => scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight));
   }, [rows.length]);
 
+  // Proactive DMs — once per game-week per user club, roll a small chance for
+  // each AI manager / own player to text first. Strict cap (2 calls per scan)
+  // keeps credit use near zero. Guarded by localStorage so opening the suite
+  // multiple times in the same week never re-triggers.
+  const proactiveDoneRef = useRef<string>("");
+  useEffect(() => {
+    if (!userTeam) return;
+    const week = state.currentWeek ?? 0;
+    const scanKey = `${userTeam}@${state.season ?? 1}.${week}`;
+    if (proactiveDoneRef.current === scanKey) return;
+    const storageKey = `dm-proactive-${userTeam}`;
+    try {
+      const last = typeof window !== "undefined" ? window.localStorage.getItem(storageKey) : null;
+      if (last === scanKey) {
+        proactiveDoneRef.current = scanKey;
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
+    proactiveDoneRef.current = scanKey;
+
+    // Build candidate pool with per-contact probability.
+    type Candidate = { contact: ContactKey; p: number; counterpartPersonality?: string };
+    const pool: Candidate[] = [];
+    for (const m of aiManagerContacts) {
+      const personality = (m.personality ?? "").toLowerCase();
+      const rel = state.relations?.[m.team] ?? 50;
+      let p = 0.05;
+      if (rel > 70 || rel < 30) p += 0.04; // strong feelings prompt outreach
+      if (/(chatty|warm|jolly|theatrical|brash|loud)/.test(personality)) p += 0.03;
+      if (/(quiet|stoic|aloof|cold)/.test(personality)) p -= 0.03;
+      pool.push({
+        contact: { userTeam, kind: "manager", counterpartTeam: m.team, counterpartName: m.name },
+        p: Math.max(0, Math.min(0.2, p)),
+        counterpartPersonality: m.personality,
+      });
+    }
+    for (const p of ownPlayers) {
+      const morale = p.morale ?? 50;
+      let prob = 0.02;
+      if (morale < 35 || morale > 80) prob += 0.04; // very unhappy or very happy
+      if (p.injuryWeeks > 0) prob += 0.03;
+      pool.push({
+        contact: { userTeam, kind: "player", counterpartTeam: userTeam, counterpartName: p.name },
+        p: Math.max(0, Math.min(0.15, prob)),
+      });
+    }
+
+    // Roll dice and cap at 2 initiations per scan.
+    const hits = pool.filter((c) => Math.random() < c.p).slice(0, 2);
+    if (hits.length === 0) {
+      try {
+        window.localStorage.setItem(storageKey, scanKey);
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+
+    void (async () => {
+      for (const hit of hits) {
+        try {
+          let brief = "";
+          const counterpartPersonality = hit.counterpartPersonality;
+          if (hit.contact.kind === "manager") {
+            const ai = state.teams[hit.contact.counterpartTeam];
+            const standingRow = standings.find((s) => s.team === hit.contact.counterpartTeam);
+            const record = standingRow
+              ? `${standingRow.w}W ${standingRow.d}D ${standingRow.l}L (rank ${standingRow.rank})`
+              : "no data";
+            const payroll = ai
+              ? `$${ai.players.reduce((s, p) => s + (p.salary ?? 0), 0).toFixed(0)}M`
+              : "?";
+            brief =
+              briefForManagerDm(
+                hit.contact.userTeam,
+                hit.contact.counterpartTeam,
+                state.relations?.[hit.contact.counterpartTeam],
+                payroll,
+                record,
+              ) +
+              recentPressFor(state.pressArchive, {
+                userTeam: hit.contact.userTeam,
+                counterpartKind: "manager",
+                counterpartTeam: hit.contact.counterpartTeam,
+                counterpartName: hit.contact.counterpartName,
+              });
+          } else {
+            const pl = state.teams[hit.contact.counterpartTeam]?.players.find(
+              (x) => x.name === hit.contact.counterpartName,
+            );
+            if (!pl) continue;
+            const standingRow = standings.find((s) => s.team === hit.contact.counterpartTeam);
+            const stand = standingRow ? `rank ${standingRow.rank}/${standings.length}` : "unranked";
+            brief =
+              briefForPlayerDm(pl, hit.contact.counterpartTeam, stand) +
+              recentPressFor(state.pressArchive, {
+                userTeam: hit.contact.userTeam,
+                counterpartKind: "player",
+                counterpartTeam: hit.contact.counterpartTeam,
+                counterpartName: hit.contact.counterpartName,
+              });
+          }
+          // Load existing history for the thread so the opener feels in-context.
+          const { data: existing } = await supabase
+            .from("manager_messages")
+            .select("*")
+            .eq("user_team", hit.contact.userTeam)
+            .eq("counterpart_kind", hit.contact.kind)
+            .eq("counterpart_team", hit.contact.counterpartTeam)
+            .eq("counterpart_name", hit.contact.counterpartName)
+            .order("created_at", { ascending: true });
+          const prior = (existing as unknown as RawRow[]) ?? [];
+          const history: DmTurn[] = prior.map((r) => ({ role: r.role, text: r.content }));
+          const res = await sendFn({
+            data: {
+              userTeam: hit.contact.userTeam,
+              userManagerName: state.managers?.[hit.contact.userTeam]?.name ?? "Manager",
+              kind: hit.contact.kind,
+              counterpartTeam: hit.contact.counterpartTeam,
+              counterpartName: hit.contact.counterpartName,
+              counterpartPersonality,
+              brief,
+              history,
+              userMessage: "",
+              initiate: true,
+            },
+          });
+          // Persist as if the AI replied.
+          const { data: inserted } = await supabase
+            .from("manager_messages")
+            .insert([
+              {
+                user_team: hit.contact.userTeam,
+                counterpart_kind: hit.contact.kind,
+                counterpart_team: hit.contact.counterpartTeam,
+                counterpart_name: hit.contact.counterpartName,
+                role: "ai",
+                content: res.reply,
+              } as never,
+            ])
+            .select()
+            .maybeSingle();
+          const row = inserted as unknown as RawRow | null;
+          const senderLabel =
+            hit.contact.kind === "player"
+              ? `${hit.contact.counterpartName} messaged you`
+              : `${hit.contact.counterpartName} messaged you`;
+          toast(senderLabel, { description: res.reply.slice(0, 120) });
+          publishAppNotif({
+            kind: "dm",
+            title: senderLabel,
+            detail: res.reply.slice(0, 140),
+          });
+          // If this is the active thread, append it live AND mark as seen.
+          if (row && contact && keyOf(contact) === keyOf(hit.contact)) {
+            setRows((r) => [...r, row]);
+            setLastSeen(hit.contact, new Date(row.created_at).getTime());
+          } else {
+            // Otherwise bump the unread badge for that thread.
+            setUnread((u) => ({ ...u, [keyOf(hit.contact)]: (u[keyOf(hit.contact)] ?? 0) + 1 }));
+          }
+        } catch (e) {
+          const m = e instanceof Error ? e.message : String(e);
+          reportAiOutcome(m);
+          // Stop the scan if credits are gone — no point burning more calls.
+          if (m.includes("CREDITS")) break;
+        }
+      }
+      try {
+        window.localStorage.setItem(storageKey, scanKey);
+      } catch {
+        /* ignore */
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userTeam, state.currentWeek, state.season]);
+
   if (userTeams.length === 0) {
     return (
       <div className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">
@@ -537,185 +716,6 @@ export function MessagesSuite() {
       setSending(false);
     }
   }
-
-  // Proactive DMs — once per game-week per user club, roll a small chance for
-  // each AI manager / own player to text first. Strict cap (2 calls per scan)
-  // keeps credit use near zero. Guarded by localStorage so opening the suite
-  // multiple times in the same week never re-triggers.
-  const proactiveDoneRef = useRef<string>("");
-  useEffect(() => {
-    if (!userTeam) return;
-    const week = state.currentWeek ?? 0;
-    const scanKey = `${userTeam}@${state.season ?? 1}.${week}`;
-    if (proactiveDoneRef.current === scanKey) return;
-    const storageKey = `dm-proactive-${userTeam}`;
-    try {
-      const last = typeof window !== "undefined" ? window.localStorage.getItem(storageKey) : null;
-      if (last === scanKey) {
-        proactiveDoneRef.current = scanKey;
-        return;
-      }
-    } catch {
-      /* ignore */
-    }
-    proactiveDoneRef.current = scanKey;
-
-    // Build candidate pool with per-contact probability.
-    type Candidate = { contact: ContactKey; p: number; counterpartPersonality?: string };
-    const pool: Candidate[] = [];
-    for (const m of aiManagerContacts) {
-      const personality = (m.personality ?? "").toLowerCase();
-      const rel = state.relations?.[m.team] ?? 50;
-      let p = 0.05;
-      if (rel > 70 || rel < 30) p += 0.04; // strong feelings prompt outreach
-      if (/(chatty|warm|jolly|theatrical|brash|loud)/.test(personality)) p += 0.03;
-      if (/(quiet|stoic|aloof|cold)/.test(personality)) p -= 0.03;
-      pool.push({
-        contact: { userTeam, kind: "manager", counterpartTeam: m.team, counterpartName: m.name },
-        p: Math.max(0, Math.min(0.2, p)),
-        counterpartPersonality: m.personality,
-      });
-    }
-    for (const p of ownPlayers) {
-      const morale = p.morale ?? 50;
-      let prob = 0.02;
-      if (morale < 35 || morale > 80) prob += 0.04; // very unhappy or very happy
-      if (p.injuryWeeks > 0) prob += 0.03;
-      pool.push({
-        contact: { userTeam, kind: "player", counterpartTeam: userTeam, counterpartName: p.name },
-        p: Math.max(0, Math.min(0.15, prob)),
-      });
-    }
-
-    // Roll dice and cap at 2 initiations per scan.
-    const hits = pool.filter((c) => Math.random() < c.p).slice(0, 2);
-    if (hits.length === 0) {
-      try {
-        window.localStorage.setItem(storageKey, scanKey);
-      } catch {
-        /* ignore */
-      }
-      return;
-    }
-
-    void (async () => {
-      for (const hit of hits) {
-        try {
-          let brief = "";
-          const counterpartPersonality = hit.counterpartPersonality;
-          if (hit.contact.kind === "manager") {
-            const ai = state.teams[hit.contact.counterpartTeam];
-            const standingRow = standings.find((s) => s.team === hit.contact.counterpartTeam);
-            const record = standingRow
-              ? `${standingRow.w}W ${standingRow.d}D ${standingRow.l}L (rank ${standingRow.rank})`
-              : "no data";
-            const payroll = ai
-              ? `$${ai.players.reduce((s, p) => s + (p.salary ?? 0), 0).toFixed(0)}M`
-              : "?";
-            brief =
-              briefForManagerDm(
-                hit.contact.userTeam,
-                hit.contact.counterpartTeam,
-                state.relations?.[hit.contact.counterpartTeam],
-                payroll,
-                record,
-              ) +
-              recentPressFor(state.pressArchive, {
-                userTeam: hit.contact.userTeam,
-                counterpartKind: "manager",
-                counterpartTeam: hit.contact.counterpartTeam,
-                counterpartName: hit.contact.counterpartName,
-              });
-          } else {
-            const pl = state.teams[hit.contact.counterpartTeam]?.players.find(
-              (x) => x.name === hit.contact.counterpartName,
-            );
-            if (!pl) continue;
-            const standingRow = standings.find((s) => s.team === hit.contact.counterpartTeam);
-            const stand = standingRow ? `rank ${standingRow.rank}/${standings.length}` : "unranked";
-            brief =
-              briefForPlayerDm(pl, hit.contact.counterpartTeam, stand) +
-              recentPressFor(state.pressArchive, {
-                userTeam: hit.contact.userTeam,
-                counterpartKind: "player",
-                counterpartTeam: hit.contact.counterpartTeam,
-                counterpartName: hit.contact.counterpartName,
-              });
-          }
-          // Load existing history for the thread so the opener feels in-context.
-          const { data: existing } = await supabase
-            .from("manager_messages")
-            .select("*")
-            .eq("user_team", hit.contact.userTeam)
-            .eq("counterpart_kind", hit.contact.kind)
-            .eq("counterpart_team", hit.contact.counterpartTeam)
-            .eq("counterpart_name", hit.contact.counterpartName)
-            .order("created_at", { ascending: true });
-          const prior = (existing as unknown as RawRow[]) ?? [];
-          const history: DmTurn[] = prior.map((r) => ({ role: r.role, text: r.content }));
-          const res = await sendFn({
-            data: {
-              userTeam: hit.contact.userTeam,
-              userManagerName: state.managers?.[hit.contact.userTeam]?.name ?? "Manager",
-              kind: hit.contact.kind,
-              counterpartTeam: hit.contact.counterpartTeam,
-              counterpartName: hit.contact.counterpartName,
-              counterpartPersonality,
-              brief,
-              history,
-              userMessage: "",
-              initiate: true,
-            },
-          });
-          // Persist as if the AI replied.
-          const { data: inserted } = await supabase
-            .from("manager_messages")
-            .insert([
-              {
-                user_team: hit.contact.userTeam,
-                counterpart_kind: hit.contact.kind,
-                counterpart_team: hit.contact.counterpartTeam,
-                counterpart_name: hit.contact.counterpartName,
-                role: "ai",
-                content: res.reply,
-              } as never,
-            ])
-            .select()
-            .maybeSingle();
-          const row = inserted as unknown as RawRow | null;
-          const senderLabel =
-            hit.contact.kind === "player"
-              ? `${hit.contact.counterpartName} messaged you`
-              : `${hit.contact.counterpartName} messaged you`;
-          toast(senderLabel, { description: res.reply.slice(0, 120) });
-          publishAppNotif({
-            kind: "dm",
-            title: senderLabel,
-            detail: res.reply.slice(0, 140),
-          });
-          // If this is the active thread, append it live AND mark as seen.
-          if (row && contact && keyOf(contact) === keyOf(hit.contact)) {
-            setRows((r) => [...r, row]);
-            setLastSeen(hit.contact, new Date(row.created_at).getTime());
-          } else {
-            // Otherwise bump the unread badge for that thread.
-            setUnread((u) => ({ ...u, [keyOf(hit.contact)]: (u[keyOf(hit.contact)] ?? 0) + 1 }));
-          }
-        } catch (e) {
-          const m = e instanceof Error ? e.message : String(e);
-          reportAiOutcome(m);
-          // Stop the scan if credits are gone — no point burning more calls.
-          if (m.includes("CREDITS")) break;
-        }
-      }
-      try {
-        window.localStorage.setItem(storageKey, scanKey);
-      } catch {
-        /* ignore */
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userTeam, state.currentWeek, state.season]);
 
   return (
     <div className="grid gap-4 md:grid-cols-[260px_1fr]">

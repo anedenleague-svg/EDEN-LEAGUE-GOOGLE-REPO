@@ -29,6 +29,7 @@ interface HistoryRow {
   champion: string | null;
   standings: unknown;
   leaderboards: unknown;
+  data: unknown;
 }
 
 interface Leader {
@@ -68,10 +69,33 @@ function toSeason(row: HistoryRow): HistorySeason {
         assists: scorers[0].assists,
       }
     : undefined;
+
+  let runnerUpStr: string | undefined = undefined;
+  if (row.data) {
+    if (typeof row.data === "string") {
+      try {
+        const parsed = JSON.parse(row.data);
+        runnerUpStr = parsed?.runnerUp;
+      } catch {}
+    } else if (typeof row.data === "object") {
+      runnerUpStr = (row.data as Record<string, any>)?.runnerUp;
+    }
+  }
+
+  // Defensive fallback: prevent runnerUp from being equal to champion
+  let runnerUp = runnerUpStr;
+  if (!runnerUp || runnerUp === row.champion) {
+    if (standings[1]?.team === row.champion) {
+      runnerUp = standings[0]?.team;
+    } else {
+      runnerUp = standings[1]?.team;
+    }
+  }
+
   return {
     season: row.season,
     champion: row.champion,
-    runnerUp: standings[1]?.team,
+    runnerUp,
     goldenBoot,
     goldenGlove,
     mvp,
@@ -90,7 +114,7 @@ export function LeagueHistorySuite() {
       try {
         const { data, error } = await supabase
           .from("league_history")
-          .select("season, champion, standings, leaderboards")
+          .select("season, champion, standings, leaderboards, data")
           .order("season", { ascending: false });
         if (cancelled) return;
         if (error) throw error;
@@ -106,11 +130,21 @@ export function LeagueHistorySuite() {
     };
   }, []);
 
-  const inProgress = useMemo<HistorySeason>(
-    () => ({
+  const inProgress = useMemo<HistorySeason>(() => {
+    const liveChampion = state.playoffs?.champion ?? null;
+    let liveRunnerUp = state.playoffs?.runnerUp;
+    if (!liveRunnerUp || liveRunnerUp === liveChampion) {
+      if (standings[1]?.team === liveChampion) {
+        liveRunnerUp = standings[0]?.team;
+      } else {
+        liveRunnerUp = standings[1]?.team;
+      }
+    }
+
+    return {
       season: state.season,
-      champion: state.playoffs?.champion ?? null,
-      runnerUp: standings[1]?.team,
+      champion: liveChampion,
+      runnerUp: liveRunnerUp,
       goldenBoot: leaderboards.scorers[0],
       goldenGlove: leaderboards.keepers[0],
       mvp: leaderboards.scorers[0]
@@ -121,9 +155,8 @@ export function LeagueHistorySuite() {
             assists: leaderboards.scorers[0].assists,
           }
         : undefined,
-    }),
-    [state.season, state.playoffs?.champion, standings, leaderboards],
-  );
+    };
+  }, [state.season, state.playoffs?.champion, state.playoffs?.runnerUp, standings, leaderboards]);
 
   const trophyCase = useMemo(() => {
     const map = new Map<string, number[]>();
@@ -149,11 +182,11 @@ export function LeagueHistorySuite() {
           <div className="p-6 text-center text-sm text-muted-foreground">Loading history…</div>
         ) : (
           <ol className="divide-y">
-            <SeasonRow s={inProgress} inProgress />
+            {!state.playoffs?.champion && <SeasonRow s={inProgress} inProgress />}
             {rows.map((r) => (
               <SeasonRow key={r.season} s={r} />
             ))}
-            {rows.length === 0 && (
+            {rows.length === 0 && !state.playoffs?.champion && (
               <li className="p-4 text-center text-xs text-muted-foreground">
                 No completed seasons yet. Once a playoffs champion is crowned, the season is
                 archived here.
@@ -180,7 +213,7 @@ export function LeagueHistorySuite() {
               </tr>
             </thead>
             <tbody>
-              <AwardRow s={inProgress} inProgress />
+              {!state.playoffs?.champion && <AwardRow s={inProgress} inProgress />}
               {rows.map((r) => (
                 <AwardRow key={r.season} s={r} />
               ))}

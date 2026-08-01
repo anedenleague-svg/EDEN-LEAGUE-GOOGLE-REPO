@@ -68,53 +68,63 @@ export function NewsSuite() {
       ? [selectedUser]
       : state.teamOrder.filter((t) => exempt.includes(t));
   const currentDay = state.currentDay;
-  const currentDayIdx = dayIndex(currentDay);
+  const currentDayIdx = currentDay === "OFFSEASON" ? -1 : dayIndex(currentDay as any);
 
-  // User-club fixtures for the current day that haven't been played yet → pre-match prompts on day of.
-  // Also include fixtures from upcoming days in the same week for pre-match press.
-  const pendingFixtures = useMemo(
-    () =>
-      state.fixtures.filter((f) => {
-        if (f.week !== state.currentWeek) return false;
-        if (state.results[f.id]) return false;
-        if (!userTeams.includes(f.home) && !userTeams.includes(f.away)) return false;
-        // Available on the day of the match OR the day before
-        const fixtureDayIdx = dayIndex(f.day ?? "Monday");
-        const isDayOf = fixtureDayIdx === currentDayIdx;
-        const isDayBefore = fixtureDayIdx === currentDayIdx + 1;
-        return isDayOf || isDayBefore;
-      }),
-    [state.fixtures, state.currentWeek, userTeams, state.results, currentDayIdx],
-  );
+  // User-club fixtures for the current day that haven't been played yet or are tomorrow → pre-match prompts.
+  const pendingFixtures = useMemo(() => {
+    if (currentDayIdx < 0) return [];
+    return state.fixtures.filter((f) => {
+      if (f.week !== state.currentWeek) return false;
+      if (state.results[f.id]) return false;
+      if (!userTeams.includes(f.home) && !userTeams.includes(f.away)) return false;
+      // Available on the day of the match OR the day before
+      const fixtureDayIdx = dayIndex(f.day ?? "Monday");
+      const isDayOf = fixtureDayIdx === currentDayIdx;
+      const isDayBefore = (currentDayIdx + 1) % 7 === fixtureDayIdx;
+      return isDayOf || isDayBefore;
+    });
+  }, [state.fixtures, state.currentWeek, userTeams, state.results, currentDayIdx]);
 
-  // Already-played user-club fixtures in the current day → post-match prompts.
-  const playedToday = useMemo(
-    () =>
-      state.fixtures.filter((f) => {
-        if (f.week !== state.currentWeek) return false;
-        if (!state.results[f.id]) return false;
-        if (!userTeams.includes(f.home) && !userTeams.includes(f.away)) return false;
-        const fixtureDay = f.day ?? "Monday";
-        return fixtureDay === currentDay;
-      }),
-    [state.fixtures, state.currentWeek, userTeams, state.results, currentDay],
-  );
+  // Already-played user-club fixtures available for post-match press (day of or day after the match).
+  const playedToday = useMemo(() => {
+    if (currentDayIdx < 0) return [];
+    return state.fixtures.filter((f) => {
+      if (f.week !== state.currentWeek) return false;
+      if (!state.results[f.id]) return false;
+      if (!userTeams.includes(f.home) && !userTeams.includes(f.away)) return false;
+      const fixtureDayIdx = dayIndex(f.day ?? "Monday");
+      const isDayOf = fixtureDayIdx === currentDayIdx;
+      const isDayAfter = (fixtureDayIdx + 1) % 7 === currentDayIdx;
+      return isDayOf || isDayAfter;
+    });
+  }, [state.fixtures, state.currentWeek, userTeams, state.results, currentDayIdx]);
 
-  // Playoff matches: available for pre/post press conferences
-  const pendingPlayoffMatches = useMemo(
-    () =>
-      (state.playoffs?.rounds.flat() ?? []).filter(
-        (m) => !m.result && (userTeams.includes(m.home) || userTeams.includes(m.away)),
-      ),
-    [state.playoffs, userTeams],
-  );
-  const playedPlayoffMatches = useMemo(
-    () =>
-      (state.playoffs?.rounds.flat() ?? []).filter(
-        (m) => m.result && (userTeams.includes(m.home) || userTeams.includes(m.away)),
-      ),
-    [state.playoffs, userTeams],
-  );
+  // Playoff matches: available for pre/post press conferences within their correct day windows
+  const pendingPlayoffMatches = useMemo(() => {
+    if (currentDayIdx < 0) return [];
+    return (state.playoffs?.rounds?.flat() ?? []).filter((m) => {
+      if (16 + m.round !== state.currentWeek) return false;
+      if (m.result) return false;
+      if (!userTeams.includes(m.home) && !userTeams.includes(m.away)) return false;
+      const matchDayIdx = dayIndex(m.day ?? "Saturday");
+      const isDayOf = matchDayIdx === currentDayIdx;
+      const isDayBefore = (currentDayIdx + 1) % 7 === matchDayIdx;
+      return isDayOf || isDayBefore;
+    });
+  }, [state.playoffs, state.currentWeek, userTeams, currentDayIdx]);
+
+  const playedPlayoffMatches = useMemo(() => {
+    if (currentDayIdx < 0) return [];
+    return (state.playoffs?.rounds?.flat() ?? []).filter((m) => {
+      if (16 + m.round !== state.currentWeek) return false;
+      if (!m.result) return false;
+      if (!userTeams.includes(m.home) && !userTeams.includes(m.away)) return false;
+      const matchDayIdx = dayIndex(m.day ?? "Saturday");
+      const isDayOf = matchDayIdx === currentDayIdx;
+      const isDayAfter = (matchDayIdx + 1) % 7 === currentDayIdx;
+      return isDayOf || isDayAfter;
+    });
+  }, [state.playoffs, state.currentWeek, userTeams, currentDayIdx]);
 
   // Completed fixtures (have both result + payload so individual events exist).
   const playedFixtures = useMemo(() => {
@@ -125,7 +135,7 @@ export function NewsSuite() {
         label: `W${f.week} ${f.day ?? ""}: ${f.home} ${state.results[f.id].homeGoals}–${state.results[f.id].awayGoals} ${f.away}`,
       }));
 
-    const playoff = (state.playoffs?.rounds.flat() ?? [])
+    const playoff = (state.playoffs?.rounds?.flat() ?? [])
       .filter((m) => m.result && state.payloads[m.id])
       .map((m) => {
         const roundName = PLAYOFF_ROUND_NAMES[m.round] ?? `Round ${m.round}`;
@@ -295,7 +305,7 @@ export function NewsSuite() {
             {playedToday.length > 0 && (
               <div className="mt-3 rounded-lg border border-highlight-red/40 bg-highlight-red/5 p-2">
                 <div className="mb-1 text-[10px] font-bold uppercase tracking-wide text-highlight-red">
-                  Post-Match Press Available (Today's Matches)
+                  Post-Match Press Available (Today + Yesterday)
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {playedToday.map((f) => {

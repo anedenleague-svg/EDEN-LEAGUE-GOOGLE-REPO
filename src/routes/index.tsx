@@ -99,8 +99,14 @@ function LeagueAppWrapper() {
     return selectedUser === "commissioner" ? COMMISSIONER_SUITES : USER_SUITES;
   }, [selectedUser]);
 
+  const suiteNames = useMemo(() => {
+    return suites.map((s) => s.name);
+  }, [suites]);
+
+  const isCommissioner = selectedUser === "commissioner";
+
   return (
-    <NavigationProvider suites={suites.map((s) => s.name)}>
+    <NavigationProvider key={isCommissioner ? "commissioner" : "user"} suites={suiteNames}>
       <Hub suites={suites} />
     </NavigationProvider>
   );
@@ -271,31 +277,33 @@ function Hub({ suites }: { suites: Array<{ name: string; render: () => React.Rea
               </select>
             </div>
 
-            <button
-              onClick={prev}
-              aria-label="Previous suite"
-              className="ml-auto select-none px-3 py-1 text-2xl font-bold text-highlight-blue transition-colors hover:opacity-70 z-10"
-            >
-              ‹
-            </button>
-            <div className="flex flex-col items-center text-center w-[280px] sm:w-[320px] md:w-[360px] shrink-0 px-2">
-              <div className="flex items-center gap-2">
-                <img src={edenLogo} alt="Eden League crest" className="h-8 w-8 object-contain" />
-                <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
-                  Eden League Data Hub
+            <div className="flex items-center justify-center gap-4">
+              <button
+                onClick={prev}
+                aria-label="Previous suite"
+                className="select-none text-3xl font-black text-highlight-blue transition-colors hover:opacity-70 z-10 w-8 text-right"
+              >
+                ‹
+              </button>
+              <div className="flex flex-col items-center text-center w-[240px] sm:w-[280px] md:w-[320px] shrink-0">
+                <div className="flex items-center gap-2">
+                  <img src={edenLogo} alt="Eden League crest" className="h-8 w-8 object-contain" />
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+                    Eden League Data Hub
+                  </div>
                 </div>
+                <h1 className="text-lg font-extrabold tracking-tight sm:text-xl truncate max-w-full">
+                  {suites[idx]?.name || "Home"}
+                </h1>
               </div>
-              <h1 className="text-lg font-extrabold tracking-tight sm:text-xl truncate max-w-full">
-                {suites[idx]?.name || "Home"}
-              </h1>
+              <button
+                onClick={next}
+                aria-label="Next suite"
+                className="select-none text-3xl font-black text-highlight-red transition-colors hover:opacity-70 z-10 w-8 text-left"
+              >
+                ›
+              </button>
             </div>
-            <button
-              onClick={next}
-              aria-label="Next suite"
-              className="mr-auto select-none px-3 py-1 text-2xl font-bold text-highlight-red transition-colors hover:opacity-70 z-10"
-            >
-              ›
-            </button>
             <div className="absolute right-0 top-1/2 -translate-y-1/2 z-10">
               <NotificationCenter />
             </div>

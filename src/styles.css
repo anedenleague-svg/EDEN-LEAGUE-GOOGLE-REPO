@@ -84,9 +84,21 @@
   --highlight-blue: oklch(0.55 0.2 255);
   --highlight-blue-foreground: oklch(0.99 0.01 255);
   /* Stadium effects */
-  --gradient-pitch: linear-gradient(160deg, oklch(0.6 0.16 150) 0%, oklch(0.78 0.14 146) 55%, oklch(0.86 0.12 142) 100%);
-  --shadow-glow: 0 0 0 1px color-mix(in oklab, var(--primary) 25%, transparent), 0 12px 30px -12px color-mix(in oklab, var(--primary) 55%, transparent);
-  --gradient-rb: linear-gradient(90deg, var(--highlight-blue) 0%, var(--primary) 50%, var(--highlight-red) 100%);
+  --gradient-pitch: linear-gradient(
+    160deg,
+    oklch(0.6 0.16 150) 0%,
+    oklch(0.78 0.14 146) 55%,
+    oklch(0.86 0.12 142) 100%
+  );
+  --shadow-glow:
+    0 0 0 1px color-mix(in oklab, var(--primary) 25%, transparent),
+    0 12px 30px -12px color-mix(in oklab, var(--primary) 55%, transparent);
+  --gradient-rb: linear-gradient(
+    90deg,
+    var(--highlight-blue) 0%,
+    var(--primary) 50%,
+    var(--highlight-red) 100%
+  );
 }
 
 @theme inline {
@@ -99,8 +111,13 @@
   }
   body {
     background-color: var(--color-background);
-    background-image: var(--gradient-pitch),
-      repeating-linear-gradient(90deg, color-mix(in oklab, #ffffff 6%, transparent) 0 56px, transparent 56px 112px);
+    background-image:
+      var(--gradient-pitch),
+      repeating-linear-gradient(
+        90deg,
+        color-mix(in oklab, #ffffff 6%, transparent) 0 56px,
+        transparent 56px 112px
+      );
     background-attachment: fixed;
     color: var(--color-foreground);
     font-family: var(--font-sans);

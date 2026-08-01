@@ -57,7 +57,7 @@ export async function recordCompletedSeason(state: LeagueState): Promise<void> {
         summary,
         standings: standings as unknown as Record<string, unknown>[],
         leaderboards: leaderboards as unknown as Record<string, unknown>,
-        data: {} as Record<string, unknown>,
+        data: { runnerUp: state.playoffs?.runnerUp || "" } as Record<string, unknown>,
       } as never,
       { onConflict: "season" } as never,
     );

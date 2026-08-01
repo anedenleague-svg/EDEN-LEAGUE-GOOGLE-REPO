@@ -62,9 +62,7 @@
               "description": "Team name, e.g. 'Ashford FC'."
             }
           },
-          "required": [
-            "team"
-          ],
+          "required": ["team"],
           "additionalProperties": false,
           "$schema": "http://json-schema.org/draft-07/schema#"
         },

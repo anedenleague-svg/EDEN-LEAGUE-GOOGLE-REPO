@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ShieldAlert } from "lucide-react";
 import {
   useLeague,
   isManualOnly,
@@ -56,6 +57,7 @@ export function ScheduleSuite() {
     advanceDay,
     isDayComplete,
     isCurrentWeekComplete,
+    dismissCommissionerAlert,
   } = useLeague();
   const [simFixture, setSimFixture] = useState<any | null>(null);
   const [manualFixture, setManualFixture] = useState<any | null>(null);
@@ -125,18 +127,30 @@ export function ScheduleSuite() {
         <div>
           <p className="text-sm text-muted-foreground">
             Season <span className="font-semibold text-foreground">{state.season}</span>
-            {" · "}Week <span className="font-semibold text-foreground">{state.currentWeek}</span>
-            {" · "}
-            <span className="font-semibold text-foreground">{state.currentDay}</span>
+            {state.currentDay === "OFFSEASON" ? (
+              <>
+                {" · "}
+                <span className="font-semibold text-foreground">OFFSEASON</span>
+              </>
+            ) : (
+              <>
+                {" · "}Week{" "}
+                <span className="font-semibold text-foreground">{state.currentWeek}</span>
+                {" · "}
+                <span className="font-semibold text-foreground">{state.currentDay}</span>
+              </>
+            )}
           </p>
           <p className="text-xs text-muted-foreground">
-            {preSeason
-              ? "Pre-season — schedule Weeks 1–12 in the Match Scheduling suite"
-              : state.currentWeek <= 12
-                ? `${12 - state.currentWeek + 1} regular weeks + Final Four remaining`
-                : state.currentWeek <= 16
-                  ? "Final Four phase"
-                  : "Playoffs phase"}
+            {state.currentDay === "OFFSEASON"
+              ? "Offseason — manage renewals, complete drafts, and prepare/schedule the next season"
+              : preSeason
+                ? "Pre-season — schedule Weeks 1–12 in the Match Scheduling suite"
+                : state.currentWeek <= 12
+                  ? `${12 - state.currentWeek + 1} regular weeks + Final Four remaining`
+                  : state.currentWeek <= 16
+                    ? "Final Four phase"
+                    : "Playoffs phase"}
           </p>
         </div>
         <div className="flex items-center gap-2 text-right">
@@ -145,6 +159,44 @@ export function ScheduleSuite() {
           </p>
         </div>
       </div>
+
+      {/* Commissioner Alerts / Retirement Notifications */}
+      {state.commissionerAlerts && state.commissionerAlerts.length > 0 && (
+        <div className="mb-6 rounded-xl border border-destructive/20 bg-destructive/5 p-4 space-y-3">
+          <div className="flex items-center gap-2 text-destructive font-bold text-sm uppercase tracking-wide">
+            <ShieldAlert className="h-4 w-4 animate-bounce" />
+            <span>
+              Commissioner Alerts: Player Aging &amp; Retirements ({state.commissionerAlerts.length}
+              )
+            </span>
+          </div>
+          <div className="max-h-60 overflow-y-auto space-y-2 divide-y divide-destructive/10 pr-2">
+            {state.commissionerAlerts.map((alert, idx) => (
+              <div key={idx} className="flex items-center justify-between gap-4 pt-2 first:pt-0">
+                <div className="space-y-1">
+                  <div className="text-xs font-bold text-foreground flex items-center gap-2">
+                    <span className="inline-block px-1.5 py-0.5 rounded text-[8px] font-extrabold uppercase bg-destructive/10 text-destructive border border-destructive/15">
+                      {alert.type}
+                    </span>
+                    <span>{alert.title}</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-normal">
+                    {alert.description}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => dismissCommissionerAlert(idx)}
+                  className="h-6 text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted/50 font-semibold"
+                >
+                  DISMISS
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {preSeason && (
         <div className="mb-6 rounded-xl border bg-panel/50 p-6 text-center text-sm text-muted-foreground">

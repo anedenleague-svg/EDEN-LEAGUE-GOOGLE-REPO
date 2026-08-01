@@ -116,6 +116,12 @@ export interface LeaguePlayer {
   // player; persisted thereafter so personality stays consistent across deals.
   agent?: { name: string; personality: string; tolerance: string };
   rating: number;
+  physicalDP?: number;
+  technicalDP?: number;
+  mentalDP?: number;
+  sharpness?: number;
+  fatigue?: number;
+  trainingFocus?: { physical?: string; technical?: string; mental?: string };
   FIN: number;
   SHO: number;
   PAS: number;
@@ -148,6 +154,7 @@ export interface LeagueTeam {
   formation: string; // e.g. "3-3-2" (outfield rows, GK implicit; digits sum to 8)
   lineup: string[]; // ordered slot assignments (player names; "" = empty)
   players: LeaguePlayer[];
+  trainingRegimen?: string[]; // 6 slots: Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5
   salaryBudget: number; // payroll cap space (set to the global hard cap)
   // Optional per-team branding overrides. When absent, the app falls back to
   // the seed defaults in `lib/team-branding.ts` keyed by team name.
@@ -255,6 +262,7 @@ export interface PlayoffsState {
   seeds: string[]; // top 14, index 0 = seed 1
   rounds: PlayoffMatch[][]; // rounds[0] = Round of 14, etc.
   champion?: string;
+  runnerUp?: string;
   mvp?: { team: string; name: string; goals?: number; assists?: number };
 }
 
@@ -289,7 +297,7 @@ export interface DraftState {
 
 export interface LeagueState {
   currentWeek: number;
-  currentDay: DayOfWeek; // Current day within the week
+  currentDay: DayOfWeek | "OFFSEASON"; // Current day within the week
   season: number;
   teamOrder: string[];
   teams: Record<string, LeagueTeam>;
@@ -327,6 +335,10 @@ export interface LeagueState {
   leagueEvents?: LeagueEvent[];
   // Season summaries for completed seasons (Trophy Room / League History)
   seasonSummaries?: SeasonSummary[];
+  // Active commissioner notifications/alerts (e.g. over-35, retired, etc)
+  commissionerAlerts?: string[];
+  // Temporary overrides for the current day's training drills
+  currentDayTrainingOverride?: Record<string, string>;
 }
 
 export interface SeasonSummary {
@@ -1101,6 +1113,7 @@ function normalize(state: LeagueState): LeagueState {
     contractsInitialized,
     managers,
     settings: { ...mergedSettings, contractExemptTeams: [...mergedSettings.contractExemptTeams] },
+    currentDayTrainingOverride: state.currentDayTrainingOverride ?? {},
     // Draft picks must always exist (48). Backfill for older saves, keeping any
     // existing ownership; if the set is missing/wrong size, rebuild from scratch.
     draftPicks:
@@ -1142,7 +1155,9 @@ function loadState(): LeagueState {
           if (logo) {
             teams[teamKey] = { ...teams[teamKey], logo };
           }
-        } catch {}
+        } catch (e) {
+          console.debug("Failed reading logo override", e);
+        }
       }
       return normalize({ ...parsed, teams, undoStack: [], redoStack: [] });
     }
@@ -1326,7 +1341,10 @@ function advancePlayoffs(playoffs: PlayoffsState): PlayoffsState {
   const roundNum = last[0].round;
 
   if (roundNum === 4) {
-    return { ...playoffs, champion: winners[0]! };
+    const finalMatch = last[0];
+    const winner = winners[0]!;
+    const loser = finalMatch.home === winner ? finalMatch.away : finalMatch.home;
+    return { ...playoffs, champion: winner, runnerUp: loser };
   }
 
   let advancing: string[] = winners as string[];
@@ -1411,6 +1429,539 @@ export function simulateMatch(
   return { ...result, injured: payload.injuries, payload };
 }
 
+// ---------------- Player Growth & Daily Training System ----------------
+export function computePlayerMatchRating(
+  p: { goals: number; assists: number; yellow: number; red: boolean },
+  gk?: { conceded: number; cleanSheet: boolean },
+): number {
+  let rating = 6.0 + Math.random() * 1.0;
+  rating += p.goals * 1.5;
+  rating += p.assists * 1.0;
+  if (p.yellow > 0) rating -= 0.5;
+  if (p.red) rating -= 2.0;
+  if (gk) {
+    rating += gk.cleanSheet ? 1.5 : 0;
+    rating -= gk.conceded * 0.3;
+  }
+  return Math.min(10.0, Math.max(1.0, Math.round(rating * 10) / 10));
+}
+
+const PHYSICAL_ATTRS = ["PAC", "STA", "STR", "AER", "WR"] as const;
+const TECHNICAL_ATTRS = ["FIN", "SHO", "PAS", "DRI", "BCO"] as const;
+const MENTAL_ATTRS = ["DEF", "TAC", "POS_attr", "VIS", "COM"] as const;
+
+export function triggerDpLevelUp(p: LeaguePlayer): LeaguePlayer {
+  const np = { ...p };
+  let changed = false;
+  const threshold = engineSettings.trainingDpThreshold ?? 100;
+
+  const levelUpCategory = (
+    dpKey: "physicalDP" | "technicalDP" | "mentalDP",
+    attrs: readonly string[],
+    focusAttr?: string,
+  ) => {
+    let dpVal = np[dpKey] ?? 0;
+    while (dpVal >= threshold) {
+      dpVal -= threshold;
+      let targetAttr = focusAttr;
+      if (
+        !targetAttr ||
+        !attrs.includes(targetAttr) ||
+        (np[targetAttr as keyof LeaguePlayer] as number) >= 10.0
+      ) {
+        const validAttrs = attrs.filter((a) => (np[a as keyof LeaguePlayer] as number) < 10.0);
+        if (validAttrs.length > 0) {
+          validAttrs.sort(
+            (a, b) =>
+              (np[a as keyof LeaguePlayer] as number) - (np[b as keyof LeaguePlayer] as number),
+          );
+          targetAttr = validAttrs[0];
+        } else {
+          targetAttr = undefined;
+        }
+      }
+
+      if (targetAttr) {
+        const currentVal = np[targetAttr as keyof LeaguePlayer] as number;
+        const newVal = Math.min(10.0, Math.round((currentVal + 0.1) * 10) / 10);
+        (np as unknown as Record<string, number>)[targetAttr] = newVal;
+        changed = true;
+      }
+    }
+    np[dpKey] = dpVal;
+  };
+
+  levelUpCategory("physicalDP", PHYSICAL_ATTRS, np.trainingFocus?.physical);
+  levelUpCategory("technicalDP", TECHNICAL_ATTRS, np.trainingFocus?.technical);
+  levelUpCategory("mentalDP", MENTAL_ATTRS, np.trainingFocus?.mental);
+
+  if (changed) {
+    np.rating = computeOverall(np);
+  }
+  return np;
+}
+
+export const TRAINING_DRILLS: Record<
+  string,
+  {
+    name: string;
+    sharpnessChange: number;
+    fatigueChange: number;
+    moraleChange?: number;
+    dpPhysical: number;
+    dpTechnical: number;
+    dpMental: number;
+    onField: boolean;
+  }
+> = {
+  rest: {
+    name: "No Training (Rest Day)",
+    sharpnessChange: -12.0,
+    fatigueChange: -25.0,
+    moraleChange: 15.0,
+    dpPhysical: 0,
+    dpTechnical: 0,
+    dpMental: 0,
+    onField: false,
+  },
+  scrimmage: {
+    name: "Scrimmage (Intra-squad 9v9)",
+    sharpnessChange: 15.0,
+    fatigueChange: 12.0,
+    dpPhysical: 2.0,
+    dpTechnical: 2.0,
+    dpMental: 2.0,
+    onField: true,
+  },
+  tactical_off: {
+    name: "Off-Field Tactical (Classroom)",
+    sharpnessChange: 4.0,
+    fatigueChange: -10.0,
+    dpPhysical: 0,
+    dpTechnical: 0,
+    dpMental: 5.0,
+    onField: false,
+  },
+  tactical_on_light: {
+    name: "On-Field Tactical (Light)",
+    sharpnessChange: 5.0,
+    fatigueChange: 4.0,
+    dpPhysical: 0,
+    dpTechnical: 0,
+    dpMental: 1.5,
+    onField: true,
+  },
+  tactical_on_medium: {
+    name: "On-Field Tactical (Medium)",
+    sharpnessChange: 10.0,
+    fatigueChange: 10.0,
+    dpPhysical: 0,
+    dpTechnical: 1.0,
+    dpMental: 3.5,
+    onField: true,
+  },
+  tactical_on_heavy: {
+    name: "On-Field Tactical (Heavy)",
+    sharpnessChange: 15.0,
+    fatigueChange: 18.0,
+    dpPhysical: 0,
+    dpTechnical: 2.0,
+    dpMental: 5.5,
+    onField: true,
+  },
+  technical_light: {
+    name: "Technical Drills (Light)",
+    sharpnessChange: 4.0,
+    fatigueChange: 4.0,
+    dpPhysical: 0,
+    dpTechnical: 2.0,
+    dpMental: 0,
+    onField: true,
+  },
+  technical_medium: {
+    name: "Technical Drills (Medium)",
+    sharpnessChange: 8.0,
+    fatigueChange: 12.0,
+    dpPhysical: 1.0,
+    dpTechnical: 4.5,
+    dpMental: 0,
+    onField: true,
+  },
+  technical_heavy: {
+    name: "Technical Drills (Heavy)",
+    sharpnessChange: 12.0,
+    fatigueChange: 22.0,
+    dpPhysical: 1.5,
+    dpTechnical: 7.5,
+    dpMental: 0,
+    onField: true,
+  },
+  physical_light: {
+    name: "Physical Drills (Light)",
+    sharpnessChange: 2.0,
+    fatigueChange: 8.0,
+    dpPhysical: 2.5,
+    dpTechnical: 0,
+    dpMental: 0,
+    onField: true,
+  },
+  physical_medium: {
+    name: "Physical Drills (Medium)",
+    sharpnessChange: 5.0,
+    fatigueChange: 18.0,
+    dpPhysical: 5.0,
+    dpTechnical: 0,
+    dpMental: 0,
+    onField: true,
+  },
+  physical_heavy: {
+    name: "Physical Drills (Heavy)",
+    sharpnessChange: 8.0,
+    fatigueChange: 30.0,
+    dpPhysical: 9.0,
+    dpTechnical: 0,
+    dpMental: 0,
+    onField: true,
+  },
+};
+
+export const DEFAULT_TRAINING_REGIMEN = [
+  "technical_medium",
+  "physical_medium",
+  "tactical_on_medium",
+  "tactical_off",
+  "technical_light",
+  "rest",
+  "rest",
+];
+
+export function applyTrainingToPlayer(p: LeaguePlayer, drillKey: string): LeaguePlayer {
+  const drill = TRAINING_DRILLS[drillKey] || TRAINING_DRILLS.rest;
+  let basePhys = drill.dpPhysical;
+  let baseTech = drill.dpTechnical;
+  let baseMent = drill.dpMental;
+
+  const age = p.age ?? 25;
+
+  if (age <= 22) {
+    basePhys *= 1.5;
+    baseTech *= 1.25;
+    baseMent *= 0.75;
+  } else if (age >= 23 && age <= 29) {
+    if (basePhys > 0) basePhys *= 1.1;
+    if (baseTech > 0) baseTech *= 1.1;
+    if (baseMent > 0) baseMent *= 1.1;
+  } else {
+    baseMent *= 1.5;
+  }
+
+  const pSharpness = p.sharpness ?? 50;
+  let sharpMult = 1.0;
+  if (pSharpness >= 75) {
+    sharpMult = 1.15;
+  } else if (pSharpness <= 35) {
+    sharpMult = 0.8;
+  }
+
+  const physGain = basePhys * sharpMult;
+  const techGain = baseTech * sharpMult;
+  const mentGain = baseMent * sharpMult;
+
+  let np: LeaguePlayer = {
+    ...p,
+    physicalDP: (p.physicalDP ?? 0) + physGain,
+    technicalDP: (p.technicalDP ?? 0) + techGain,
+    mentalDP: (p.mentalDP ?? 0) + mentGain,
+  };
+
+  np = triggerDpLevelUp(np);
+
+  let addedFatigue = drill.fatigueChange;
+  if (addedFatigue > 0 && age >= 30 && drill.onField) {
+    addedFatigue *= 1.2;
+  }
+  np.fatigue = Math.max(0, Math.min(100, (p.fatigue ?? 0) + addedFatigue));
+  np.sharpness = Math.max(0, Math.min(100, (p.sharpness ?? 50) + drill.sharpnessChange));
+
+  if (drill.moraleChange) {
+    np.morale = Math.max(0, Math.min(100, (p.morale ?? 50) + drill.moraleChange));
+  }
+
+  return np;
+}
+
+// Helper to get a team's scheduled gameday in a given week
+export function getTeamGamedayOfWeek(
+  state: LeagueState,
+  teamName: string,
+  week: number,
+): DayOfWeek | null {
+  if (week >= 17) {
+    if (!state.playoffs) return null;
+    const roundIdx = week - 17;
+    const roundMatches = state.playoffs.rounds[roundIdx];
+    if (!roundMatches) return null;
+    const match = roundMatches.find((m) => m.home === teamName || m.away === teamName);
+    return match ? (match.day ?? "Saturday") : null;
+  }
+  const fixture = state.fixtures.find(
+    (f) => f.week === week && (f.home === teamName || f.away === teamName),
+  );
+  return fixture ? (fixture.day ?? "Monday") : null;
+}
+
+// Convert any day of the week to one of Monday, Wednesday, Friday, Saturday (playable matchdays)
+export function getStandardMatchday(
+  day: DayOfWeek | null,
+): "Monday" | "Wednesday" | "Friday" | "Saturday" {
+  if (!day) return "Saturday";
+  if (day === "Tuesday") return "Wednesday";
+  if (day === "Thursday") return "Friday";
+  if (day === "Sunday") return "Saturday";
+  return day as "Monday" | "Wednesday" | "Friday" | "Saturday";
+}
+
+// AI templates based on Week A Matchday -> Week B Matchday
+export const AI_TRAINING_TEMPLATES: Record<string, Record<DayOfWeek, string>> = {
+  "Monday->Monday": {
+    Monday: "rest", // GAME DAY
+    Tuesday: "rest",
+    Wednesday: "technical_heavy",
+    Thursday: "physical_heavy",
+    Friday: "scrimmage",
+    Saturday: "tactical_on_medium",
+    Sunday: "tactical_off",
+  },
+  "Monday->Wednesday": {
+    Monday: "rest", // GAME DAY
+    Tuesday: "rest",
+    Wednesday: "technical_heavy",
+    Thursday: "physical_heavy",
+    Friday: "scrimmage",
+    Saturday: "technical_medium",
+    Sunday: "tactical_on_light",
+  },
+  "Monday->Friday": {
+    Monday: "rest", // GAME DAY
+    Tuesday: "rest",
+    Wednesday: "technical_heavy",
+    Thursday: "physical_heavy",
+    Friday: "scrimmage",
+    Saturday: "tactical_on_medium",
+    Sunday: "technical_light",
+  },
+  "Monday->Saturday": {
+    Monday: "rest", // GAME DAY
+    Tuesday: "rest",
+    Wednesday: "technical_heavy",
+    Thursday: "physical_heavy",
+    Friday: "scrimmage",
+    Saturday: "tactical_on_medium",
+    Sunday: "technical_light",
+  },
+  "Wednesday->Monday": {
+    Monday: "technical_heavy",
+    Tuesday: "tactical_off",
+    Wednesday: "rest", // GAME DAY
+    Thursday: "rest",
+    Friday: "scrimmage",
+    Saturday: "tactical_on_medium",
+    Sunday: "tactical_off",
+  },
+  "Wednesday->Wednesday": {
+    Monday: "technical_heavy",
+    Tuesday: "tactical_off",
+    Wednesday: "rest", // GAME DAY
+    Thursday: "rest",
+    Friday: "scrimmage",
+    Saturday: "physical_medium",
+    Sunday: "technical_light",
+  },
+  "Wednesday->Friday": {
+    Monday: "technical_heavy",
+    Tuesday: "tactical_off",
+    Wednesday: "rest", // GAME DAY
+    Thursday: "rest",
+    Friday: "scrimmage",
+    Saturday: "physical_medium",
+    Sunday: "technical_light",
+  },
+  "Wednesday->Saturday": {
+    Monday: "technical_heavy",
+    Tuesday: "tactical_off",
+    Wednesday: "rest", // GAME DAY
+    Thursday: "rest",
+    Friday: "scrimmage",
+    Saturday: "physical_medium",
+    Sunday: "technical_light",
+  },
+  "Friday->Monday": {
+    Monday: "physical_heavy",
+    Tuesday: "technical_heavy",
+    Wednesday: "tactical_on_medium",
+    Thursday: "tactical_off",
+    Friday: "rest", // GAME DAY
+    Saturday: "rest",
+    Sunday: "tactical_off",
+  },
+  "Friday->Wednesday": {
+    Monday: "physical_heavy",
+    Tuesday: "technical_heavy",
+    Wednesday: "tactical_on_medium",
+    Thursday: "tactical_off",
+    Friday: "rest", // GAME DAY
+    Saturday: "rest",
+    Sunday: "technical_light",
+  },
+  "Friday->Friday": {
+    Monday: "physical_heavy",
+    Tuesday: "technical_heavy",
+    Wednesday: "tactical_on_medium",
+    Thursday: "tactical_off",
+    Friday: "rest", // GAME DAY
+    Saturday: "rest",
+    Sunday: "technical_light",
+  },
+  "Friday->Saturday": {
+    Monday: "physical_heavy",
+    Tuesday: "technical_heavy",
+    Wednesday: "tactical_on_medium",
+    Thursday: "tactical_off",
+    Friday: "rest", // GAME DAY
+    Saturday: "rest",
+    Sunday: "technical_light",
+  },
+  "Saturday->Monday": {
+    Monday: "technical_medium",
+    Tuesday: "physical_heavy",
+    Wednesday: "scrimmage",
+    Thursday: "tactical_on_medium",
+    Friday: "tactical_off",
+    Saturday: "rest", // GAME DAY
+    Sunday: "tactical_off",
+  },
+  "Saturday->Wednesday": {
+    Monday: "technical_medium",
+    Tuesday: "physical_heavy",
+    Wednesday: "scrimmage",
+    Thursday: "tactical_on_medium",
+    Friday: "tactical_off",
+    Saturday: "rest", // GAME DAY
+    Sunday: "rest",
+  },
+  "Saturday->Friday": {
+    Monday: "technical_medium",
+    Tuesday: "physical_heavy",
+    Wednesday: "scrimmage",
+    Thursday: "tactical_on_medium",
+    Friday: "tactical_off",
+    Saturday: "rest", // GAME DAY
+    Sunday: "rest",
+  },
+  "Saturday->Saturday": {
+    Monday: "technical_medium",
+    Tuesday: "physical_heavy",
+    Wednesday: "scrimmage",
+    Thursday: "tactical_on_medium",
+    Friday: "tactical_off",
+    Saturday: "rest", // GAME DAY
+    Sunday: "rest",
+  },
+};
+
+export function isTeamUserControlled(state: LeagueState, teamName: string): boolean {
+  const m = state.managers?.[teamName];
+  return (m?.personality ?? "").trim().toUpperCase() === "USER CONTROLLED";
+}
+
+export function applyTrainingForDay(state: LeagueState, day: DayOfWeek): LeagueState {
+  const dayIndexMap: Record<string, number> = {
+    Monday: 0,
+    Tuesday: 1,
+    Wednesday: 2,
+    Thursday: 3,
+    Friday: 4,
+    Saturday: 5,
+    Sunday: 6,
+  };
+
+  const dayIdx = dayIndexMap[day];
+  if (dayIdx === undefined) return state;
+
+  const nextTeams = { ...state.teams };
+
+  for (const teamName of state.teamOrder) {
+    const team = nextTeams[teamName];
+    if (!team) continue;
+
+    let drillKey = "rest";
+    const isUser = isTeamUserControlled(state, teamName);
+
+    if (isUser) {
+      // User team can override or use template
+      const override = state.currentDayTrainingOverride?.[teamName];
+      if (override) {
+        drillKey = override;
+      } else {
+        drillKey = team.trainingRegimen?.[dayIdx] || DEFAULT_TRAINING_REGIMEN[dayIdx] || "rest";
+      }
+
+      // If it is a user gameday, training is unavailable (and defaults to "rest")
+      const isUserGameday =
+        state.currentWeek >= 17
+          ? (state.playoffs?.rounds[state.currentWeek - 17]?.some(
+              (m) => (m.home === teamName || m.away === teamName) && (m.day ?? "Saturday") === day,
+            ) ?? false)
+          : state.fixtures.some(
+              (f) =>
+                f.week === state.currentWeek &&
+                (f.day ?? "Monday") === day &&
+                (f.home === teamName || f.away === teamName),
+            );
+
+      if (isUserGameday) {
+        drillKey = "rest";
+      }
+    } else {
+      // AI team uses templates depending on upcoming schedule
+      const gamedayA = getTeamGamedayOfWeek(state, teamName, state.currentWeek);
+      const gamedayB = getTeamGamedayOfWeek(state, teamName, state.currentWeek + 1);
+
+      const stdA = getStandardMatchday(gamedayA);
+      const stdB = getStandardMatchday(gamedayB);
+
+      const templateKey = `${stdA}->${stdB}`;
+      const template =
+        AI_TRAINING_TEMPLATES[templateKey] || AI_TRAINING_TEMPLATES["Saturday->Saturday"];
+      drillKey = template[day] || "rest";
+    }
+
+    const drill = TRAINING_DRILLS[drillKey] || TRAINING_DRILLS.rest;
+    const updatedPlayers = team.players.map((p) => applyTrainingToPlayer(p, drillKey));
+
+    let updatedTeamMorale = team.morale;
+    if (drill.moraleChange) {
+      updatedTeamMorale = Math.max(0, Math.min(100, (team.morale ?? 50) + drill.moraleChange));
+    }
+
+    nextTeams[teamName] = {
+      ...team,
+      players: updatedPlayers,
+      morale: updatedTeamMorale,
+    };
+  }
+
+  // Clear training overrides for user teams for the advanced day
+  const nextOverrides = { ...state.currentDayTrainingOverride };
+  for (const teamName of state.teamOrder) {
+    if (isTeamUserControlled(state, teamName)) {
+      delete nextOverrides[teamName];
+    }
+  }
+
+  return { ...state, teams: nextTeams, currentDayTrainingOverride: nextOverrides };
+}
+
 // ---------------- Match effects (injuries + disciplinary) ----------------
 function applyMatchEffects(
   teams: Record<string, LeagueTeam>,
@@ -1439,33 +1990,87 @@ function applyMatchEffects(
 
   if (payload) {
     for (const ps of payload.players) {
-      if (ps.red) {
-        updatePlayerIn(ps.team, ps.name, (p) => ({
-          ...p,
-          suspensionWeeks: Math.max(p.suspensionWeeks, RED_SUSPENSION),
-          yellowLog: [],
-          starter: false,
-        }));
-        protectedKeys.add(`${ps.team}::${ps.name}`);
-        outPlayers.push({ team: ps.team, name: ps.name });
-      } else if (ps.yellow > 0) {
-        updatePlayerIn(ps.team, ps.name, (p) => {
+      const gk = payload.goalkeepers?.find((g) => g.name === ps.name && g.team === ps.team);
+      const rating = computePlayerMatchRating(ps, gk);
+
+      updatePlayerIn(ps.team, ps.name, (p) => {
+        let currentSusp = p.suspensionWeeks;
+        let currentYellowLog = [...p.yellowLog];
+        let currentStarter = p.starter;
+
+        if (ps.red) {
+          currentSusp = Math.max(currentSusp, RED_SUSPENSION);
+          currentYellowLog = [];
+          currentStarter = false;
+          protectedKeys.add(`${ps.team}::${ps.name}`);
+          outPlayers.push({ team: ps.team, name: ps.name });
+        } else if (ps.yellow > 0) {
           const log = [...p.yellowLog, currentWeek].filter(
             (w) => w > currentWeek - YELLOW_WINDOW_WEEKS,
           );
           if (log.length >= 2) {
             protectedKeys.add(`${ps.team}::${ps.name}`);
             outPlayers.push({ team: ps.team, name: ps.name });
-            return {
-              ...p,
-              suspensionWeeks: Math.max(p.suspensionWeeks, YELLOW_SUSPENSION),
-              yellowLog: [],
-              starter: false,
-            };
+            currentSusp = Math.max(currentSusp, YELLOW_SUSPENSION);
+            currentYellowLog = [];
+            currentStarter = false;
+          } else {
+            currentYellowLog = log;
           }
-          return { ...p, yellowLog: log };
-        });
-      }
+        }
+
+        // B: Match Performance Amplifiers
+        let physDP = 3.0;
+        let techDP = 3.0;
+        let mentDP = 3.0;
+        let moraleDelta = 0;
+
+        if (rating >= 7.5) {
+          physDP += 4.0;
+          techDP += 4.0;
+          mentDP += 4.0;
+          moraleDelta += 10;
+        }
+
+        const age = p.age ?? 25;
+        if (age <= 22) {
+          physDP *= 1.5;
+          techDP *= 1.25;
+          mentDP *= 0.75;
+        } else if (age >= 23 && age <= 29) {
+          physDP *= 1.1;
+          techDP *= 1.1;
+          mentDP *= 1.1;
+        } else {
+          mentDP *= 1.5;
+        }
+
+        const pSharpness = p.sharpness ?? 50;
+        let sharpMult = 1.0;
+        if (pSharpness >= 75) {
+          sharpMult = 1.15;
+        } else if (pSharpness <= 35) {
+          sharpMult = 0.8;
+        }
+
+        physDP *= sharpMult;
+        techDP *= sharpMult;
+        mentDP *= sharpMult;
+
+        let np: LeaguePlayer = {
+          ...p,
+          suspensionWeeks: currentSusp,
+          yellowLog: currentYellowLog,
+          starter: currentStarter,
+          physicalDP: (p.physicalDP ?? 0) + physDP,
+          technicalDP: (p.technicalDP ?? 0) + techDP,
+          mentalDP: (p.mentalDP ?? 0) + mentDP,
+          morale: clampMorale(p.morale + moraleDelta),
+        };
+
+        np = triggerDpLevelUp(np);
+        return np;
+      });
     }
   }
 
@@ -1642,6 +2247,15 @@ interface LeagueContextValue {
   selectProspect: (pickId: string, prospectName: string) => void;
   advanceDraftPick: () => void;
   resetDraft: () => void;
+  setTrainingRegimen: (team: string, regimen: string[]) => void;
+  setTrainingOverride: (team: string, drillKey: string | null) => void;
+  setTrainingFocus: (
+    team: string,
+    playerName: string,
+    category: "physical" | "technical" | "mental",
+    focusAttr: string,
+  ) => void;
+  dismissCommissionerAlert: (index: number) => void;
   resetMorale: () => void;
   resetLeague: () => void;
   // Relations + manager respect/harshness mutators (Press Conferences + DMs)
@@ -1881,8 +2495,8 @@ function moveTrade(
   };
 }
 
-// Offseason aging for one club (no automatic retirement — removals are manual).
-function offseasonTeam(team: LeagueTeam): LeagueTeam {
+// Offseason aging for one club (filters out retired players, generates alerts).
+function offseasonTeam(team: LeagueTeam, alerts?: string[]): LeagueTeam {
   const players: LeaguePlayer[] = [];
   let moraleBump = 0;
   for (const p of team.players) {
@@ -1894,7 +2508,23 @@ function offseasonTeam(team: LeagueTeam): LeagueTeam {
       yellowLog: [],
     });
     if (res.veteranFulfilled) moraleBump += 1;
-    players.push(res.player);
+
+    if (res.retired) {
+      if (alerts) {
+        alerts.push(
+          `Eden League Retirement: ${res.player.name} (${team.name}) has retired from professional play due to physical decline (Age ${res.player.age}).`,
+        );
+      }
+    } else {
+      players.push(res.player);
+      if (res.player.age >= 35) {
+        if (alerts) {
+          alerts.push(
+            `Eden League Alert: ${res.player.name} is ${res.player.age} years old and still playing in the league.`,
+          );
+        }
+      }
+    }
   }
   // Veteran fulfillment lifts overall club morale slightly.
   // Morale carries into the next season, then regresses 7 points toward the
@@ -2081,14 +2711,18 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
     try {
       const user = localStorage.getItem("selected-user-page");
       if (user) setSelectedUserState(user);
-    } catch {}
+    } catch (e) {
+      console.debug("Failed to read user-page", e);
+    }
   }, []);
 
   const setSelectedUser = (user: string) => {
     setSelectedUserState(user);
     try {
       localStorage.setItem("selected-user-page", user);
-    } catch {}
+    } catch (e) {
+      console.debug("Failed to write user-page", e);
+    }
   };
 
   // Cloud sync bookkeeping.
@@ -2169,7 +2803,7 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
       if (logoRows) {
         for (const row of logoRows) {
           const teamName = row.id.replace("logo_", "");
-          const logoUrl = (row.data as any)?.logo ?? null;
+          const logoUrl = ((row.data as Record<string, unknown>)?.logo as string | null) ?? null;
           logoMap[teamName] = logoUrl;
         }
       }
@@ -2513,7 +3147,17 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
       }),
     advanceDay: () =>
       update((prev) => {
-        const nextDay = getNextDay(prev.currentDay);
+        // Execute the daily training regimen for the current day being simulation-processed (if not in offseason)
+        const trainedState =
+          prev.currentDay === "OFFSEASON"
+            ? prev
+            : applyTrainingForDay(prev, prev.currentDay as DayOfWeek);
+
+        if (prev.currentDay === "OFFSEASON") {
+          return prev; // No more day advancement once we are in offseason
+        }
+
+        const nextDay = getNextDay(prev.currentDay as DayOfWeek);
         const dayOrder: DayOfWeek[] = [
           "Monday",
           "Tuesday",
@@ -2523,22 +3167,23 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
           "Saturday",
           "Sunday",
         ];
-        const currentIdx = dayOrder.indexOf(prev.currentDay);
+        const currentIdx = dayOrder.indexOf(prev.currentDay as DayOfWeek);
         const nextIdx = dayOrder.indexOf(nextDay);
 
         // If we're wrapping from Sunday to Monday, advance the week
         if (nextIdx === 0 && currentIdx === 6) {
-          const maxWeek = maxScheduledWeek(prev);
+          const maxWeek = maxScheduledWeek(trainedState);
           if (prev.currentWeek < maxWeek) {
             return onWeekAdvanced(
-              { ...prev, currentWeek: prev.currentWeek + 1, currentDay: "Monday" },
+              { ...trainedState, currentWeek: prev.currentWeek + 1, currentDay: "Monday" },
               new Set(),
             );
           }
-          return { ...prev, currentDay: "Monday" };
+          // Sunday of the last week of the season. Transition to OFFSEASON!
+          return { ...trainedState, currentDay: "OFFSEASON" };
         }
 
-        return { ...prev, currentDay: nextDay };
+        return { ...trainedState, currentDay: nextDay };
       }),
     isDayComplete: () => isDayComplete(state),
     isCurrentWeekComplete: () => isCurrentWeekComplete(state),
@@ -2913,11 +3558,12 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
       }),
     scheduleNewSeason: (entries) =>
       update((prev) => {
-        // Offseason: age all squads (no auto-retirement), carry rosters/budgets/morale.
+        // Offseason: age all squads, handle physical retirements and alerts, carry rosters/budgets/morale.
         const season = prev.season + 1;
         const teams: Record<string, LeagueTeam> = {};
+        const alerts: string[] = [];
         for (const name of prev.teamOrder) {
-          teams[name] = offseasonTeam(prev.teams[name]);
+          teams[name] = offseasonTeam(prev.teams[name], alerts);
         }
         const rawFixtures: FixtureEntry[] = entries.map((e, i) => ({
           id: `s${season}-w${e.week}-m${i}-${Date.now() + i}`,
@@ -2940,13 +3586,15 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
           teams,
           draftPicks: buildDraftPicks(prev.teamOrder, season),
           draft: undefined,
+          commissionerAlerts: alerts,
         };
       }),
     startNewSeason: () =>
       update((prev) => {
         const teams: Record<string, LeagueTeam> = {};
+        const alerts: string[] = [];
         for (const name of prev.teamOrder) {
-          teams[name] = offseasonTeam(prev.teams[name]);
+          teams[name] = offseasonTeam(prev.teams[name], alerts);
         }
         return {
           ...prev,
@@ -2960,6 +3608,7 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
           teams,
           draftPicks: buildDraftPicks(prev.teamOrder, prev.season + 1),
           draft: undefined,
+          commissionerAlerts: alerts,
         };
       }),
     generatePlayoffs: () =>
@@ -3396,6 +4045,68 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
         };
       }),
     resetDraft: () => update((prev) => ({ ...prev, draft: undefined })),
+    setTrainingRegimen: (teamName, regimen) =>
+      update((prev) => {
+        const team = prev.teams[teamName];
+        if (!team) return prev;
+        return {
+          ...prev,
+          teams: {
+            ...prev.teams,
+            [teamName]: {
+              ...team,
+              trainingRegimen: regimen,
+            },
+          },
+        };
+      }),
+    setTrainingOverride: (teamName, drillKey) =>
+      update((prev) => {
+        const overrides = { ...prev.currentDayTrainingOverride };
+        if (drillKey === null) {
+          delete overrides[teamName];
+        } else {
+          overrides[teamName] = drillKey;
+        }
+        return {
+          ...prev,
+          currentDayTrainingOverride: overrides,
+        };
+      }),
+    setTrainingFocus: (teamName, playerName, category, focusAttr) =>
+      update((prev) => {
+        const team = prev.teams[teamName];
+        if (!team) return prev;
+        const players = team.players.map((p) => {
+          if (p.name !== playerName) return p;
+          const currentFocus = p.trainingFocus ?? {};
+          return {
+            ...p,
+            trainingFocus: {
+              ...currentFocus,
+              [category]: focusAttr,
+            },
+          };
+        });
+        return {
+          ...prev,
+          teams: {
+            ...prev.teams,
+            [teamName]: {
+              ...team,
+              players,
+            },
+          },
+        };
+      }),
+    dismissCommissionerAlert: (index) =>
+      update((prev) => {
+        const alerts = prev.commissionerAlerts ?? [];
+        return {
+          ...prev,
+          commissionerAlerts: alerts.filter((_, i) => i !== index),
+        };
+      }),
     resetMorale: () =>
       update((prev) => {
         const baseline = (prev.settings ?? getSettings()).moraleBaseline ?? 50;
