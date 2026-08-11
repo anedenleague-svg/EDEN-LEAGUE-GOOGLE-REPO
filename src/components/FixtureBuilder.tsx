@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { reportAiOutcome } from "@/lib/ai-status";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -50,8 +50,14 @@ export function FixtureBuilder({
   onSaved?: () => void;
   commit?: (entries: { week: number; home: string; away: string }[]) => void;
   saveLabelOverride?: string;
-  phase?: "regular" | "finalfour";
+  phase?: "preseason" | "regular" | "finalfour";
 }) {
+  const formatWeekLabel = (w: number) => {
+    if (w === -1) return "Pre-season Week 1";
+    if (w === 0) return "Pre-season Week 2";
+    if (w >= 13 && w <= 16) return `Final Four Week ${w}`;
+    return `Week ${w}`;
+  };
   const { state, standings, addFixtures } = useLeague();
   const teams = state.teamOrder;
   const perWeekMatches = Math.floor(teams.length / 2);
@@ -353,7 +359,7 @@ export function FixtureBuilder({
                 <SelectItem value="__any__">Any week</SelectItem>
                 {weeks.map((w) => (
                   <SelectItem key={w} value={String(w)}>
-                    Week {w}
+                    {formatWeekLabel(w)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -381,7 +387,7 @@ export function FixtureBuilder({
                 <span className="font-medium">
                   {r.home} <span className="text-muted-foreground">vs</span> {r.away}
                   <span className="ml-2 text-muted-foreground">
-                    {r.week ? `· Week ${r.week}` : "· any week"}
+                    {r.week ? `· ${formatWeekLabel(r.week)}` : "· any week"}
                   </span>
                 </span>
                 <button
@@ -423,7 +429,7 @@ export function FixtureBuilder({
             <SelectContent>
               {weeks.map((w) => (
                 <SelectItem key={w} value={String(w)}>
-                  Week {w}
+                  {formatWeekLabel(w)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -467,7 +473,7 @@ export function FixtureBuilder({
             >
               <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wide">
                 <span className="text-muted-foreground">
-                  Week {w} · {list.length}/{perWeekMatches}{" "}
+                  {formatWeekLabel(w)} · {list.length}/{perWeekMatches}{" "}
                   {list.length === 1 ? "match" : "matches"}
                 </span>
                 <span className={complete ? "text-primary" : "text-destructive"}>

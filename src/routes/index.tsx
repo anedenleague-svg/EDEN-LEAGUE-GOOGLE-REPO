@@ -13,7 +13,7 @@ import { SaveVersionButton } from "@/components/SaveVersionButton";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { NewsSuite } from "@/components/NewsSuite";
 import { NegotiationSuite } from "@/components/NegotiationSuite";
-import { DraftSuite } from "@/components/DraftSuite";
+import { SeasonEndLockWindow } from "@/components/SeasonEndLockWindow";
 import { MessagesSuite } from "@/components/MessagesSuite";
 import { ManagerGenerationWatcher } from "@/components/ManagerGenerationWatcher";
 import { AiPressConferenceWatcher } from "@/components/AiPressConferenceWatcher";
@@ -76,7 +76,6 @@ const COMMISSIONER_SUITES = [
   { name: "Trades", render: () => <TradesSuite /> },
   { name: "Simulation Terminal", render: () => <SimulationTerminal /> },
   { name: "Match Scheduling", render: () => <MatchSchedulingSuite /> },
-  { name: "Draft", render: () => <DraftSuite /> },
   { name: "League History", render: () => <LeagueHistorySuite /> },
   { name: "Settings", render: () => <SettingsSuite /> },
 ];
@@ -89,7 +88,6 @@ const USER_SUITES = [
   { name: "Messages", render: () => <MessagesSuite /> },
   { name: "Negotiation", render: () => <NegotiationSuite /> },
   { name: "Contracts", render: () => <ContractsSuite /> },
-  { name: "Draft", render: () => <DraftSuite /> },
 ];
 
 function LeagueAppWrapper() {
@@ -115,6 +113,7 @@ function LeagueAppWrapper() {
 function Hub({ suites }: { suites: Array<{ name: string; render: () => React.ReactNode }> }) {
   const { index: idx, next, prev } = useNavigation();
   const { state, selectedUser, setSelectedUser } = useLeague();
+  const seasonOver = !!state.playoffs?.champion || state.currentDay === "OFFSEASON";
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -293,7 +292,7 @@ function Hub({ suites }: { suites: Array<{ name: string; render: () => React.Rea
                   </div>
                 </div>
                 <h1 className="text-lg font-extrabold tracking-tight sm:text-xl truncate max-w-full">
-                  {suites[idx]?.name || "Home"}
+                  {seasonOver ? "Offseason Lock" : (suites[idx]?.name || "Home")}
                 </h1>
               </div>
               <button
@@ -313,7 +312,9 @@ function Hub({ suites }: { suites: Array<{ name: string; render: () => React.Rea
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6">
-        {mounted && suites[idx] ? (
+        {seasonOver ? (
+          <SeasonEndLockWindow />
+        ) : mounted && suites[idx] ? (
           suites[idx].render()
         ) : (
           <div className="py-20 text-center text-sm text-muted-foreground">

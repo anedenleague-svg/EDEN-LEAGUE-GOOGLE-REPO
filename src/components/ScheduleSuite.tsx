@@ -132,6 +132,15 @@ export function ScheduleSuite() {
                 {" · "}
                 <span className="font-semibold text-foreground">OFFSEASON</span>
               </>
+            ) : state.currentWeek <= 0 ? (
+              <>
+                {" · "}
+                <span className="font-semibold text-foreground">
+                  Pre-season · Week {state.currentWeek === -1 ? 1 : 2}
+                </span>
+                {" · "}
+                <span className="font-semibold text-foreground">{state.currentDay}</span>
+              </>
             ) : (
               <>
                 {" · "}Week{" "}
@@ -143,9 +152,9 @@ export function ScheduleSuite() {
           </p>
           <p className="text-xs text-muted-foreground">
             {state.currentDay === "OFFSEASON"
-              ? "Offseason — manage renewals, complete drafts, and prepare/schedule the next season"
-              : preSeason
-                ? "Pre-season — schedule Weeks 1–12 in the Match Scheduling suite"
+              ? "Offseason — manage renewals and prepare/schedule the next season"
+              : state.currentWeek <= 0
+                ? "Pre-season phase (2 weeks) — exhibition matches before Regular Season"
                 : state.currentWeek <= 12
                   ? `${12 - state.currentWeek + 1} regular weeks + Final Four remaining`
                   : state.currentWeek <= 16
@@ -225,7 +234,9 @@ export function ScheduleSuite() {
                     ? PLAYOFF_ROUND_NAMES[week - 16]
                     : isFinalFour
                       ? `Final Four · Week ${week}`
-                      : `Week ${week}`}
+                      : week <= 0
+                        ? `Pre-season · Week ${week === -1 ? 1 : 2}`
+                        : `Week ${week}`}
                 </h3>
                 <div className="flex items-center gap-2">
                   {weekAllPlayed && (

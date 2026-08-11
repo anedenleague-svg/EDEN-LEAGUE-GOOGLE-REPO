@@ -167,7 +167,7 @@ export function HomeDashboardSuite() {
     if (team) {
       const isUserGameday =
         state.currentWeek >= 17
-          ? (state.playoffs?.rounds?.[state.currentWeek - 17]?.some(
+          ? (state.playoffs?.rounds[state.currentWeek - 17]?.some(
               (m) =>
                 (m.home === userTeam || m.away === userTeam) &&
                 (m.day ?? "Saturday") === state.currentDay,
@@ -250,7 +250,7 @@ export function HomeDashboardSuite() {
       // Check playoff pending pre-match press conferences
       const pendingPrePlayoff =
         currentDayIdx >= 0 &&
-        (state.playoffs?.rounds?.flat() ?? []).some((m) => {
+        (state.playoffs?.rounds.flat() ?? []).some((m) => {
           if (16 + m.round !== state.currentWeek) return false;
           if (m.result) return false;
           if (m.home !== userTeam && m.away !== userTeam) return false;
@@ -263,7 +263,7 @@ export function HomeDashboardSuite() {
       // Check playoff pending post-match press conferences
       const pendingPostPlayoff =
         currentDayIdx >= 0 &&
-        (state.playoffs?.rounds?.flat() ?? []).some((m) => {
+        (state.playoffs?.rounds.flat() ?? []).some((m) => {
           if (16 + m.round !== state.currentWeek) return false;
           if (!m.result) return false;
           if (m.home !== userTeam && m.away !== userTeam) return false;

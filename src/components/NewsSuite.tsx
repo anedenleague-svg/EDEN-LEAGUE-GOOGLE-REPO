@@ -102,7 +102,7 @@ export function NewsSuite() {
   // Playoff matches: available for pre/post press conferences within their correct day windows
   const pendingPlayoffMatches = useMemo(() => {
     if (currentDayIdx < 0) return [];
-    return (state.playoffs?.rounds?.flat() ?? []).filter((m) => {
+    return (state.playoffs?.rounds.flat() ?? []).filter((m) => {
       if (16 + m.round !== state.currentWeek) return false;
       if (m.result) return false;
       if (!userTeams.includes(m.home) && !userTeams.includes(m.away)) return false;
@@ -115,7 +115,7 @@ export function NewsSuite() {
 
   const playedPlayoffMatches = useMemo(() => {
     if (currentDayIdx < 0) return [];
-    return (state.playoffs?.rounds?.flat() ?? []).filter((m) => {
+    return (state.playoffs?.rounds.flat() ?? []).filter((m) => {
       if (16 + m.round !== state.currentWeek) return false;
       if (!m.result) return false;
       if (!userTeams.includes(m.home) && !userTeams.includes(m.away)) return false;
@@ -135,7 +135,7 @@ export function NewsSuite() {
         label: `W${f.week} ${f.day ?? ""}: ${f.home} ${state.results[f.id].homeGoals}–${state.results[f.id].awayGoals} ${f.away}`,
       }));
 
-    const playoff = (state.playoffs?.rounds?.flat() ?? [])
+    const playoff = (state.playoffs?.rounds.flat() ?? [])
       .filter((m) => m.result && state.payloads[m.id])
       .map((m) => {
         const roundName = PLAYOFF_ROUND_NAMES[m.round] ?? `Round ${m.round}`;

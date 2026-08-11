@@ -994,8 +994,9 @@ export function initState(): LeagueState {
   // First-time compliance: pay every player their market value, assign a 1–4yr
   // deal and declare the highest club payroll as the global Hard Salary Cap.
   const { teams: capTeams, salaryCap } = initializeContracts(teams, teamOrder);
+  const minWeek = fixtures.reduce((m, f) => Math.min(m, f.week), 1);
   return {
-    currentWeek: 1,
+    currentWeek: minWeek,
     currentDay: "Monday",
     season: 1,
     teamOrder,
@@ -1096,10 +1097,23 @@ function normalize(state: LeagueState): LeagueState {
     fixtures = assignFixturesToDays(fixtures.map((f) => ({ ...f, day: "Monday" as DayOfWeek })));
   }
 
+  const unplayedFixtures = fixtures.filter((f) => !state.results?.[f.id]);
+  let currentWeek = state.currentWeek ?? 1;
+  let currentDay = state.currentDay ?? "Monday";
+  if (unplayedFixtures.length > 0) {
+    const minUnplayedWeek = unplayedFixtures.reduce((m, f) => Math.min(m, f.week), Infinity);
+    if (minUnplayedWeek < currentWeek || (currentWeek === 1 && minUnplayedWeek <= 0)) {
+      currentWeek = minUnplayedWeek;
+    }
+  }
+  if (currentDay === "OFFSEASON" && unplayedFixtures.length > 0) {
+    currentDay = "Monday";
+  }
+
   return {
     ...state,
-    currentWeek: state.currentWeek ?? 1,
-    currentDay: state.currentDay ?? "Monday",
+    currentWeek,
+    currentDay,
     season: state.season ?? 1,
     tradeProposals: state.tradeProposals ?? [],
     pressArchive: state.pressArchive ?? [],
@@ -1174,6 +1188,7 @@ export function computeStandings(state: LeagueState): StandingRow[] {
     rows[name] = { rank: 0, team: name, pld: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, gd: 0, pts: 0 };
   });
   for (const fx of state.fixtures) {
+    if (fx.week <= 0 || (fx as any).isPreseason) continue; // Exclude pre-season matches from standings
     const r = state.results[fx.id];
     if (!r) continue;
     const h = rows[fx.home];
@@ -3515,7 +3530,10 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
     },
     addFixtures: (entries) =>
       update((prev) => {
-        const base = prev.fixtures.length;
+        if (!entries.length) return prev;
+        const targetWeeks = new Set(entries.map((e) => e.week));
+        const filteredFixtures = prev.fixtures.filter((f) => !targetWeeks.has(f.week));
+        const base = filteredFixtures.length;
         const rawAdded: FixtureEntry[] = entries.map((e, i) => ({
           id: `s${prev.season}-w${e.week}-m${base + i}-${Date.now() + i}`,
           week: e.week,
@@ -3525,8 +3543,27 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
         }));
         // Assign days within each week
         const added = assignFixturesToDays(rawAdded);
+        const allFixtures = [...filteredFixtures, ...added];
+
+        const unplayed = allFixtures.filter((f) => !prev.results[f.id]);
+        const minUnplayedWeek =
+          unplayed.length > 0
+            ? Math.min(...unplayed.map((f) => f.week))
+            : Math.min(...allFixtures.map((f) => f.week));
+
+        let currentWeek = prev.currentWeek;
+        let currentDay = prev.currentDay;
+        if (
+          minUnplayedWeek < currentWeek ||
+          (currentWeek === 1 && minUnplayedWeek <= 0) ||
+          currentDay === "OFFSEASON"
+        ) {
+          currentWeek = minUnplayedWeek;
+          currentDay = "Monday";
+        }
+
         return advanceWeekIfComplete(
-          { ...prev, fixtures: [...prev.fixtures, ...added] },
+          { ...prev, fixtures: allFixtures, currentWeek, currentDay },
           new Set(),
         );
       }),
@@ -3573,10 +3610,11 @@ export function LeagueProvider({ children }: { children: ReactNode }) {
           away: e.away,
         }));
         const fixtures = assignFixturesToDays(rawFixtures);
+        const minWk = entries.reduce((m, e) => Math.min(m, e.week), 1);
         return {
           ...prev,
           season,
-          currentWeek: 1,
+          currentWeek: minWk,
           currentDay: "Monday",
           fixtures,
           results: {},

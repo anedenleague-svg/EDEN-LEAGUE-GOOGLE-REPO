@@ -13,7 +13,7 @@ export interface SpecialRequest {
 }
 
 interface GenerateInput {
-  phase: "regular" | "finalfour";
+  phase: "preseason" | "regular" | "finalfour";
   teams: string[];
   weeks: number[];
   perWeek: number; // matches per week (teams/2)
@@ -122,7 +122,9 @@ export const generateSchedule = createServerFn({ method: "POST" })
     const goal =
       data.phase === "finalfour"
         ? `This is the FINAL FOUR (Weeks ${data.weeks.join(", ")}). Make the matchups as DRAMATIC and high-stakes as possible using the standings/form data: pit the best against the best and the worst against the worst. Do NOT worry about fairness or equal difficulty — reward the table.`
-        : `This is the REGULAR SEASON (Weeks ${data.weeks.join(", ")}). Build an exciting but as-fair-as-possible schedule using the squad-strength and last-season data: spread tough and easy opponents so no club gets a wildly harder run than the rest. Perfect equality is impossible — just keep it reasonably balanced and entertaining.`;
+        : data.phase === "preseason"
+          ? `This is the PRE-SEASON (Weeks ${data.weeks.join(", ")}). Build an engaging pre-season exhibition schedule where teams test out lineups and warm up before the regular season.`
+          : `This is the REGULAR SEASON (Weeks ${data.weeks.join(", ")}). Build an exciting but as-fair-as-possible schedule using the squad-strength and last-season data: spread tough and easy opponents so no club gets a wildly harder run than the rest. Perfect equality is impossible — just keep it reasonably balanced and entertaining.`;
 
     const user = [
       `CLUBS (${data.teams.length}): ${data.teams.join(", ")}`,

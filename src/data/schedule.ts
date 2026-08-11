@@ -8,6 +8,32 @@ export interface Fixture {
 }
 
 export const INITIAL_SCHEDULE: Fixture[] = [
+  // Pre-season Week 1
+  { week: -1, home: "Socks", away: "Gugu Team" },
+  { week: -1, home: "Spams", away: "Egypts" },
+  { week: -1, home: "Choki Choki Baba", away: "Edenak's" },
+  { week: -1, home: "Lights", away: "Edeks" },
+  { week: -1, home: "Kookch United", away: "Vipers" },
+  { week: -1, home: "Grogles FC", away: "Scoops" },
+  { week: -1, home: "Dangerous Journeys", away: "Brownies" },
+  { week: -1, home: "Cocos", away: "Grampatomnon" },
+  { week: -1, home: "Creams", away: "Isaiahs" },
+  { week: -1, home: "Eden Ultimate Team 2", away: "Wondo Condo" },
+  { week: -1, home: "Nicoland Republic", away: "Shoc Shoc" },
+  { week: -1, home: "Vegetables and Fruits", away: "Fish" },
+  // Pre-season Week 2
+  { week: 0, home: "Socks", away: "Vegetables and Fruits" },
+  { week: 0, home: "Gugu Team", away: "Nicoland Republic" },
+  { week: 0, home: "Fish", away: "Eden Ultimate Team 2" },
+  { week: 0, home: "Shoc Shoc", away: "Creams" },
+  { week: 0, home: "Wondo Condo", away: "Cocos" },
+  { week: 0, home: "Isaiahs", away: "Dangerous Journeys" },
+  { week: 0, home: "Grampatomnon", away: "Grogles FC" },
+  { week: 0, home: "Brownies", away: "Kookch United" },
+  { week: 0, home: "Scoops", away: "Lights" },
+  { week: 0, home: "Vipers", away: "Choki Choki Baba" },
+  { week: 0, home: "Edeks", away: "Spams" },
+  { week: 0, home: "Edenak's", away: "Egypts" },
   // Week 1
   { week: 1, home: "Socks", away: "Egypts" },
   { week: 1, home: "Spams", away: "Edenak's" },

@@ -1,65 +1,107 @@
+import { useState } from "react";
 import { useLeague, isWeekComplete } from "@/state/league";
 import { FixtureBuilder } from "@/components/FixtureBuilder";
 
-const FINAL_FOUR_WEEKS = [13, 14, 15, 16];
+const PRESEASON_WEEKS = [-1, 0];
 const REGULAR_WEEKS = Array.from({ length: 12 }, (_, i) => i + 1);
+const FINAL_FOUR_WEEKS = [13, 14, 15, 16];
 
 export function MatchSchedulingSuite() {
-  const { state, scheduleFinalFour, scheduleNewSeason } = useLeague();
+  const { state, addFixtures, scheduleFinalFour } = useLeague();
 
   const week12Done = isWeekComplete(state, 12);
-  const finalFourExists = state.fixtures.some((f) => f.week >= 13);
-  const seasonOver = !!state.playoffs?.champion;
+  const [activeTab, setActiveTab] = useState<"preseason" | "regular" | "finalfour">("preseason");
 
-  // Phase 1: Final Four scheduling (after Week 12, before Final Four exists).
-  if (week12Done && !finalFourExists) {
-    return (
-      <div className="space-y-4">
-        <Banner
-          title={`Schedule the Final Four · Season ${state.season}`}
-          body="Week 12 is complete. The Final Four spans FOUR full weeks (Weeks 13–16) — schedule all 48 fixtures (12 matches per week, every team plays once a week). Pick the two clubs for each match, add them week by week, then save to append these weeks to the Season Schedule."
-        />
-        <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
-          <FixtureBuilder
-            weeks={FINAL_FOUR_WEEKS}
-            title="Final Four Builder (Weeks 13–16 · 12 matches each)"
-            commit={scheduleFinalFour}
-            saveLabelOverride="SAVE FINAL FOUR"
-            phase="finalfour"
-          />
-          <StandingsReference />
-        </div>
-      </div>
-    );
-  }
-
-  // Phase 2: New-season scheduling (after the Eden League Final crowns a champion).
-  if (seasonOver) {
-    return (
-      <div className="space-y-4">
-        <Banner
-          title={`Schedule Season ${state.season + 1}`}
-          body="The Eden League Final is finished. Make any promotion/relegation and draft changes in the Team Editor FIRST, then enter the 12-week schedule below. Saving carries over all rosters and budgets, clears the previous season's results, and kicks off the new season — no other action is required."
-        />
-        <FixtureBuilder
-          weeks={REGULAR_WEEKS}
-          title="New Season Builder (Weeks 1–12)"
-          commit={scheduleNewSeason}
-          saveLabelOverride="START SEASON WITH THESE FIXTURES"
-          phase="regular"
-        />
-      </div>
-    );
-  }
-
-  // Otherwise: nothing to schedule right now.
   return (
-    <div className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">
-      <p className="mb-2 font-semibold text-foreground">No scheduling actions required</p>
-      <p>
-        The Match Scheduling suite unlocks when Week 12 concludes (to build the Final Four) or when
-        the Eden League Final crowns a champion (to schedule the next season).
-      </p>
+    <div className="space-y-4">
+      {/* Header Tabs */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-1.5">
+        <button
+          onClick={() => setActiveTab("preseason")}
+          className={`rounded-lg px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors ${
+            activeTab === "preseason"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
+        >
+          Pre-season (2 Weeks)
+        </button>
+        <button
+          onClick={() => setActiveTab("regular")}
+          className={`rounded-lg px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors ${
+            activeTab === "regular"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
+        >
+          Regular Season (12 Weeks)
+        </button>
+        <button
+          onClick={() => setActiveTab("finalfour")}
+          className={`rounded-lg px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors ${
+            activeTab === "finalfour"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
+        >
+          Final Four (4 Weeks) {!week12Done && "🔒"}
+        </button>
+      </div>
+
+      {activeTab === "preseason" && (
+        <div className="space-y-4">
+          <Banner
+            title={`Pre-season Match Scheduling · Season ${state.season}`}
+            body="Schedule exhibition matches for Pre-season Week 1 and Pre-season Week 2 (12 matches per week). Pre-season results allow teams to test lineups and sharpen match fitness without affecting regular season points or standings."
+          />
+          <FixtureBuilder
+            weeks={PRESEASON_WEEKS}
+            title="Pre-season Builder (Weeks 1 & 2 · 12 matches each)"
+            commit={addFixtures}
+            saveLabelOverride="SAVE PRE-SEASON SCHEDULE"
+            phase="preseason"
+          />
+        </div>
+      )}
+
+      {activeTab === "regular" && (
+        <div className="space-y-4">
+          <Banner
+            title={`Regular Season Match Scheduling · Season ${state.season}`}
+            body="Schedule matches for the 12-week Regular Season (12 matches per week). Every team plays once per week. Use the AI generator or build manually, then save to commit to the season schedule."
+          />
+          <FixtureBuilder
+            weeks={REGULAR_WEEKS}
+            title="Regular Season Builder (Weeks 1–12 · 12 matches each)"
+            commit={addFixtures}
+            saveLabelOverride="SAVE REGULAR SEASON SCHEDULE"
+            phase="regular"
+          />
+        </div>
+      )}
+
+      {activeTab === "finalfour" && (
+        <div className="space-y-4">
+          <Banner
+            title={`Final Four Match Scheduling · Season ${state.season}`}
+            body={
+              week12Done
+                ? "Week 12 is complete! The Final Four spans 4 full weeks (Weeks 13–16). Schedule all 48 fixtures (12 matches per week, every team plays once per week). Pick two clubs for each match, then save to commit."
+                : "Note: Week 12 is not complete yet. You can draft Final Four fixtures in advance or wait until the table is finalized."
+            }
+          />
+          <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
+            <FixtureBuilder
+              weeks={FINAL_FOUR_WEEKS}
+              title="Final Four Builder (Weeks 13–16 · 12 matches each)"
+              commit={scheduleFinalFour}
+              saveLabelOverride="SAVE FINAL FOUR SCHEDULE"
+              phase="finalfour"
+            />
+            <StandingsReference />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
